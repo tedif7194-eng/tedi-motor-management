@@ -4,10 +4,247 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tedi Motor Management</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f2f4f7;font-family:Arial;color:#172033}
+header{background:#142d4e;color:white;padding:20px}
+header h2{margin:0}
+main{max-width:650px;margin:auto;padding:12px}
+.card{background:white;padding:16px;margin:12px 0;border-radius:12px;box-shadow:0 2px 8px #0001}
+input,select,button{width:100%;padding:12px;margin:5px 0;border:1px solid #ccd3dd;border-radius:8px;font-size:15px}
+button{background:#17385f;color:white;border:0;font-weight:bold}
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.tabs button{font-size:13px}
+.metric{background:#edf3fb;padding:12px;border-radius:9px;margin:5px 0}
+.metric b{display:block;font-size:19px;margin-top:5px}
+.row{padding:10px 0;border-bottom:1px solid #eee;display:flex;justify-content:space-between;gap:8px}
+.hidden{display:none}
+.page{display:none}
+.page.active{display:block}
+small{color:#687386}
+</style>
 </head>
 <body>
-<h1>TEDI MOTOR</h1>
-<h2>Management Bengkel</h2>
-<p>Aplikasi stok dan transaksi Tedi Motor.</p>
+<header>
+<h2>🔧 TEDI MOTOR</h2>
+<small style="color:white">Management Bengkel</small>
+</header>
+<main>
+
+<div class="card" id="setup">
+<h3>Hubungkan Supabase</h3>
+<input id="url" placeholder="Project URL">
+<input id="key" placeholder="Publishable Key">
+<button onclick="connect()">Simpan Koneksi</button>
+</div>
+
+<div class="card hidden" id="login">
+<h3>Login Pemilik</h3>
+<input id="email" placeholder="Email" type="email">
+<input id="pass" placeholder="Password" type="password">
+<button onclick="login()">MASUK</button>
+<p id="loginmsg"></p>
+</div>
+
+<div id="app" class="hidden">
+<div class="card">
+<div class="metric">Pemasukan Hari Ini<b id="income">Rp0</b></div>
+<div class="metric">Pengeluaran Hari Ini<b id="expense">Rp0</b></div>
+<div class="metric">Selisih Hari Ini<b id="net">Rp0</b></div>
+<button onclick="refresh()">MUAT ULANG</button>
+</div>
+
+<div class="tabs">
+<button onclick="showPage('stock')">STOK</button>
+<button onclick="showPage('sales')">PEMASUKAN</button>
+<button onclick="showPage('expenses')">PENGELUARAN</button>
+</div>
+
+<div class="page active" id="stock">
+<div class="card">
+<h3>Tambah Barang</h3>
+<input id="name" placeholder="Nama barang">
+<input id="category" placeholder="Kategori">
+<input id="qty" type="number" placeholder="Jumlah stok">
+<input id="buy" type="number" placeholder="Harga beli">
+<input id="sell" type="number" placeholder="Harga jual">
+<button onclick="addStock()">SIMPAN BARANG</button>
+<p id="stockmsg"></p>
+</div>
+<div class="card">
+<h3>Daftar Stok</h3>
+<div id="stocklist"></div>
+</div>
+</div>
+
+<div class="page" id="sales">
+<div class="card">
+<h3>Catat Pemasukan</h3>
+<input id="saleNote" placeholder="Keterangan transaksi">
+<input id="saleTotal" type="number" placeholder="Jumlah rupiah">
+<select id="payment">
+<option value="tunai">Tunai</option>
+<option value="transfer">Transfer</option>
+<option value="qris">QRIS</option>
+</select>
+<button onclick="addSale()">SIMPAN PEMASUKAN</button>
+<p id="salemsg"></p>
+</div>
+</div>
+
+<div class="page" id="expenses">
+<div class="card">
+<h3>Catat Pengeluaran</h3>
+<input id="expenseCategory" placeholder="Kategori pengeluaran">
+<input id="expenseNote" placeholder="Keterangan">
+<input id="expenseTotal" type="number" placeholder="Jumlah rupiah">
+<button onclick="addExpense()">SIMPAN PENGELUARAN</button>
+<p id="expensemsg"></p>
+</div>
+</div>
+
+<div class="card">
+<h3>Riwayat Transaksi Hari Ini</h3>
+<div id="history"></div>
+</div>
+<div class="card">
+<button onclick="logout()">KELUAR</button>
+</div>
+</div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+let db;
+const el=id=>document.getElementById(id);
+const rp=n=>'Rp'+Number(n||0).toLocaleString('id-ID');
+
+function connect(){
+let u=el('url').value.trim();
+let k=el('key').value.trim();
+if(!u||!k)return alert('Isi URL dan Publishable Key');
+localStorage.setItem('tedi_url',u);
+localStorage.setItem('tedi_key',k);
+start();
+}
+
+function start(){
+let u=localStorage.getItem('tedi_url');
+let k=localStorage.getItem('tedi_key');
+if(!u||!k)return;
+db=window.supabase.createClient(u,k);
+el('setup').classList.add('hidden');
+el('login').classList.remove('hidden');
+}
+
+async function login(){
+let {error}=await db.auth.signInWithPassword({
+email:el('email').value,
+password:el('pass').value
+});
+if(error){el('loginmsg').textContent=error.message;return;}
+el('login').classList.add('hidden');
+el('app').classList.remove('hidden');
+refresh();
+}
+
+async function logout(){
+await db.auth.signOut();
+el('app').classList.add('hidden');
+el('login').classList.remove('hidden');
+}
+
+function showPage(id){
+document.querySelectorAll('.page').forEach(x=>x.classList.remove('active'));
+el(id).classList.add('active');
+}
+
+function startToday(){
+let d=new Date();
+d.setHours(0,0,0,0);
+return d.toISOString();
+}
+
+async function refresh(){
+let [a,b,c]=await Promise.all([
+db.from('transaksi').select('*').gte('tanggal',startToday()),
+db.from('pengeluaran').select('*').gte('tanggal',startToday()),
+db.from('barang').select('*').order('nama_barang')
+]);
+if(a.error||b.error||c.error){
+alert('Gagal memuat data: '+(a.error||b.error||c.error).message);
+return;
+}
+let masuk=a.data.reduce((s,x)=>s+Number(x.total||0),0);
+let keluar=b.data.reduce((s,x)=>s+Number(x.jumlah||0),0);
+el('income').textContent=rp(masuk);
+el('expense').textContent=rp(keluar);
+el('net').textContent=rp(masuk-keluar);
+
+el('stocklist').innerHTML=c.data.map(x=>
+`<div class="row"><span>${x.nama_barang}<br><small>${x.kategori||'-'}</small></span><b>${x.stok} pcs</b></div>`
+).join('')||'Belum ada barang';
+
+let history=[
+...a.data.map(x=>({date:x.tanggal,note:x.keterangan||'Pemasukan',amount:x.total,type:'Masuk'})),
+...b.data.map(x=>({date:x.tanggal,note:x.keterangan||x.kategori,amount:x.jumlah,type:'Keluar'}))
+].sort((x,y)=>new Date(y.date)-new Date(x.date));
+
+el('history').innerHTML=history.map(x=>
+`<div class="row"><span>${x.note}<br><small>${new Date(x.date).toLocaleTimeString('id-ID')} · ${x.type}</small></span><b>${rp(x.amount)}</b></div>`
+).join('')||'Belum ada transaksi';
+}
+
+async function addStock(){
+let {error}=await db.from('barang').insert({
+nama_barang:el('name').value,
+kategori:el('category').value,
+stok:Number(el('qty').value||0),
+harga_beli:Number(el('buy').value||0),
+harga_jual:Number(el('sell').value||0)
+});
+el('stockmsg').textContent=error?error.message:'Barang berhasil disimpan!';
+if(!error){
+['name','category','qty','buy','sell'].forEach(x=>el(x).value='');
+refresh();
+}
+}
+
+async function addSale(){
+let total=Number(el('saleTotal').value);
+if(total<=0)return alert('Masukkan jumlah pemasukan');
+let {error}=await db.from('transaksi').insert({
+tanggal:new Date().toISOString(),
+jenis:'pemasukan',
+keterangan:el('saleNote').value,
+total:total,
+metode_bayar:el('payment').value
+});
+el('salemsg').textContent=error?error.message:'Pemasukan berhasil disimpan!';
+if(!error){
+el('saleNote').value='';
+el('saleTotal').value='';
+refresh();
+}
+}
+
+async function addExpense(){
+let total=Number(el('expenseTotal').value);
+if(total<=0)return alert('Masukkan jumlah pengeluaran');
+let {error}=await db.from('pengeluaran').insert({
+tanggal:new Date().toISOString(),
+kategori:el('expenseCategory').value,
+keterangan:el('expenseNote').value,
+jumlah:total
+});
+el('expensemsg').textContent=error?error.message:'Pengeluaran berhasil disimpan!';
+if(!error){
+['expenseCategory','expenseNote','expenseTotal'].forEach(x=>el(x).value='');
+refresh();
+}
+}
+
+start();
+</script>
 </body>
 </html>
